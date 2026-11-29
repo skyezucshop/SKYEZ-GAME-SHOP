@@ -8,6 +8,8 @@ const products = [
 const cart = new Map();
 const $ = s => document.querySelector(s);
 const money = n => `${n.toLocaleString("ru-RU")} ₽`;
+// После публикации Cloudflare Worker вставь сюда его HTTPS-адрес.
+const ORDER_API_URL = "";
 const tg = window.Telegram?.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
 function renderProducts(){
@@ -43,15 +45,30 @@ $("#order-modal").addEventListener("click",e=>{if(e.target.id==="order-modal")$(
 $("#order-form").addEventListener("submit",e=>{
   e.preventDefault();
   const name=$("#customer-name").value.trim(), contact=$("#customer-contact").value.trim(), note=$("#customer-note").value.trim();
-  const lines=[...cart.entries()].map(([id,q])=>{const p=products.find(x=>x.id===id);return `• ${p.name} × ${q} — ${money(p.price*q)}`});
-  const total=[...cart.entries()].reduce((sum,[id,q])=>sum+products.find(p=>p.id===id).price*q,0);
+  const items=[...cart.entries()].map(([id,qty])=>({id,qty}));
+  const lines=items.map(({id,qty})=>{const p=products.find(x=>x.id===id);return `• ${p.name} × ${qty} — ${money(p.price*qty)}`});
+  const total=items.reduce((sum,{id,qty})=>sum+products.find(p=>p.id===id).price*qty,0);
   const message=`ЗАЯВКА SKYEZ GAME SHOP\nИмя/ник: ${name}\nTelegram: ${contact}\n\nЗаказ:\n${lines.join("\n")}\n\nПредварительная сумма: ${money(total)}\nПожелания: ${note||"Не указаны"}\n\nПрошу подтвердить детали и сроки.`;
-  const encoded=encodeURIComponent(message);
   $("#order-modal").classList.remove("open");
-  if(tg?.openTelegramLink){tg.openTelegramLink(`https://t.me/share/url?url=&text=${encoded}`)}
-  else if(navigator.share){navigator.share({text:message}).catch(()=>copyMessage(message))}
-  else copyMessage(message);
-  toast("Заявка подготовлена — отправь её в Telegram");
+  if (ORDER_API_URL) {
+    const submit = $("#order-form").querySelector('button[type="submit"]');
+    submit.disabled = true;
+    submit.textContent = "Отправляем…";
+    fetch(ORDER_API_URL, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,contact,note,items})})
+      .then(async response => {
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok || !data.ok) throw new Error(data.error||"Не удалось отправить заявку");
+        toast("Заявка отправлена администратору!");
+        cart.clear(); renderCart(); $("#order-form").reset();
+      })
+      .catch(error => { console.error(error); toast("Не удалось отправить. Попробуй позже."); })
+      .finally(() => { submit.disabled=false; submit.innerHTML='Подготовить заявку <span>↗</span>'; });
+  } else if(tg?.openTelegramLink) {
+    tg.openTelegramLink(`https://t.me/share/url?url=&text=${encodeURIComponent(message)}`);
+    toast("Заявка подготовлена — отправь её в Telegram");
+  } else if(navigator.share) {
+    navigator.share({text:message}).catch(()=>copyMessage(message));
+  } else copyMessage(message);
 });
 function copyMessage(message){if(navigator.clipboard?.writeText){navigator.clipboard.writeText(message).then(()=>toast("Текст заявки скопирован")).catch(()=>toast("Не удалось скопировать заявку"))}else toast("Открой сайт в Telegram для отправки заявки")}
 renderProducts();renderCart();
